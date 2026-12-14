@@ -1,6 +1,6 @@
 /* Bulk Plan Tracker service worker.
    Bump CACHE when you change any app file, then redeploy. */
-const CACHE = "bulk-plan-v1";
+const CACHE = "bulk-plan-v2";
 const SHELL = [
   "./",
   "./index.html",

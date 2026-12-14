@@ -76,9 +76,9 @@ border:1.5px solid var(--line);border-radius:12px;background:#fff;font-weight:65
 .sticky{position:sticky;bottom:calc(74px + var(--safe-b));z-index:5;margin-top:16px;
 background:rgba(244,241,232,.94);padding:8px 0 4px;backdrop-filter:blur(6px)}
 nav{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--deep);
-padding:6px 6px calc(6px + var(--safe-b));display:grid;grid-template-columns:repeat(5,1fr);gap:2px}
+padding:6px 6px calc(6px + var(--safe-b));display:grid;grid-template-columns:repeat(6,1fr);gap:2px}
 nav button{min-height:60px;border:0;background:none;color:#aebfb2;border-radius:13px;
-font-size:11.5px;font-weight:800;padding:4px 1px}
+font-size:11px;font-weight:800;padding:4px 0}
 nav button span{display:block;font-size:21px;line-height:1.15}
 nav button.on{background:#263a30;color:#fff}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
@@ -178,8 +178,9 @@ const PLAN_START="2026-12-14",PLAN_END="2027-05-01";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function load(k,f){try{const v=JSON.parse(localStorage.getItem(k));return v??f}catch(e){return f}}
-let db=load("bulkPlanPWA.v1",{sessions:[],weights:[]});
+let db=load("bulkPlanPWA.v1",{sessions:[],weights:[],nutrition:[]});
 if(!Array.isArray(db.sessions))db.sessions=[]; if(!Array.isArray(db.weights))db.weights=[];
+if(!Array.isArray(db.nutrition))db.nutrition=[];
 let draft=load("bulkPlanPWA.draft",null);
 let view="today",installPrompt=null;
 const saveDB=()=>localStorage.setItem("bulkPlanPWA.v1",JSON.stringify(db));
@@ -207,12 +208,12 @@ function lastFor(name){const ss=[...db.sessions].sort((a,b)=>b.date.localeCompar
  for(const s of ss){const e=s.ex.find(x=>x.name===name);if(e&&e.sets.length)return{s,e}}return null}
 function setsText(sets){return sets.map(s=>(s.w?s.w+" lb × ":"")+s.r).join("  ·  ")}
 function renderTabs(){const tabs=[["today","🏋️","Today"],["history","📅","History"],
- ["progress","📈","Lifts"],["weight","⚖️","Weight"],["plan","📋","Plan"]];
+ ["progress","📈","Lifts"],["weight","⚖️","Weight"],["food","🍽️","Food"],["plan","📋","Plan"]];
  $("#tabs").innerHTML=tabs.map(t=>`<button data-view="${t[0]}" class="${view===t[0]?"on":""}"
  aria-current="${view===t[0]}"><span>${t[1]}</span>${t[2]}</button>`).join("")}
 function render(){renderTabs();
  ({today:viewToday,history:viewHistory,progress:viewProgress,
-   weight:viewWeight,plan:viewPlan})[view]();
+   weight:viewWeight,food:viewFood,plan:viewPlan})[view]();
  window.scrollTo(0,0)}
 function viewToday(){ensureDraft();const t=tpl(draft.id),sug=suggested();
  const off=["hotel"].includes(sug)&&[0,3,6].includes(new Date().getDay());
@@ -431,6 +432,159 @@ function viewWeight(){const ws=[...db.weights].sort((a,b)=>b.date.localeCompare(
  document.querySelectorAll("[data-delw]").forEach(b=>b.onclick=()=>{
   if(confirm("Delete this weigh-in?")){db.weights=db.weights.filter(x=>x.date!==b.dataset.delw);
    saveDB();render()}})}
+
+/* ---- Nutrition: daily totals from Cal Plus CSV, screenshot OCR, or manual ---- */
+function parseCSV(text){const rows=[];let row=[],cell="",q=false;
+ for(let i=0;i<text.length;i++){const c=text[i];
+  if(q){if(c=='"'){if(text[i+1]=='"'){cell+='"';i++}else q=false}else cell+=c}
+  else if(c=='"')q=true;
+  else if(c==","){row.push(cell);cell=""}
+  else if(c=="\n"){row.push(cell);rows.push(row);row=[];cell=""}
+  else if(c!="\r")cell+=c}
+ if(cell!==""||row.length){row.push(cell);rows.push(row)}return rows}
+function normDate(v){if(!v)return null;v=String(v).trim();
+ let m=v.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+ if(m)return m[1]+"-"+m[2].padStart(2,"0")+"-"+m[3].padStart(2,"0");
+ m=v.match(/(\d{1,2})[\/](\d{1,2})[\/](\d{4})/);
+ if(m)return m[3]+"-"+m[1].padStart(2,"0")+"-"+m[2].padStart(2,"0");
+ const d=new Date(v);return isNaN(d)?null:iso(d)}
+function cleanNum(v){if(v==null)return null;
+ const n=parseFloat(String(v).replace(/[^0-9.\-]/g,""));return isFinite(n)?n:null}
+function nutritionFromCSV(text){const rows=parseCSV(text);let map=null;const agg={};
+ for(const row of rows){const cells=row.map(c=>String(c).toLowerCase().replace(/[^a-z]/g,""));
+  const find=re=>cells.findIndex(c=>re.test(c));
+  const di=find(/^(date|day|loggedat|createdat|timestamp)$/),ki=find(/calorie|kcal|^energy/);
+  if(di>=0&&ki>=0){map={date:di,kcal:ki,protein:find(/protein/),
+   carbs:find(/carb/),fat:cells.findIndex(c=>/fat/.test(c)&&!/satur/.test(c))};continue}
+  if(row.filter(c=>String(c).trim()).length<=1){map=null;continue}
+  if(!map)continue;
+  const date=normDate(row[map.date]),kcal=cleanNum(row[map.kcal]);
+  if(!date||kcal==null||kcal<=0||kcal>20000)continue;
+  const a=agg[date]||(agg[date]={date,kcal:0,protein:0,carbs:0,fat:0,source:"csv"});
+  a.kcal+=kcal;
+  if(map.protein>=0)a.protein+=cleanNum(row[map.protein])||0;
+  if(map.carbs>=0)a.carbs+=cleanNum(row[map.carbs])||0;
+  if(map.fat>=0)a.fat+=cleanNum(row[map.fat])||0}
+ return Object.values(agg).map(a=>({date:a.date,kcal:Math.round(a.kcal),
+  protein:Math.round(a.protein),carbs:Math.round(a.carbs),fat:Math.round(a.fat),
+  source:"Cal Plus CSV"})).sort((a,b)=>a.date.localeCompare(b.date))}
+function mergeNutrition(list){const dates=new Set(list.map(x=>x.date));
+ db.nutrition=db.nutrition.filter(x=>!dates.has(x.date)).concat(list)
+  .sort((a,b)=>a.date.localeCompare(b.date));saveDB()}
+function ocrNumbers(text){const t=text.replace(/,/g,"");
+ const LABELS={kcal:["calories","kcal","energy"],protein:["protein"],
+  carbs:["carbs","carbohydrates"],fat:["total fat","fat"]};
+ const ranges={kcal:[800,7000],protein:[20,400],carbs:[20,800],fat:[10,300]};
+ const occ=[];
+ for(const[key,labels]of Object.entries(LABELS))for(const L of labels)
+  for(const m of t.matchAll(new RegExp("\\b"+L+"\\b","gi")))
+   occ.push({key,a:m.index,b:m.index+m[0].length});
+ const numFirst=(t.match(/[0-9]\s*g\s+(?:protein|carbs|carbohydrates|fat)\b/gi)||[]).length>
+  (t.match(/\b(?:protein|carbs|carbohydrates|fat)\s*[:\-]?\s*[0-9]/gi)||[]).length;
+ const out={kcal:null,protein:null,carbs:null,fat:null},bestGap={};
+ for(const m of t.matchAll(/[0-9]{1,5}/g)){
+  const v=+m[0],a=m.index,b=a+m[0].length;let win=null,winGap=99;
+  for(const o of occ){if(v<ranges[o.key][0]||v>ranges[o.key][1])continue;let gap=null;
+   if((numFirst||o.key==="kcal")&&b<=o.a&&/^[\s:]*(?:g|kcal)?[\s:]*$/i.test(t.slice(b,o.a)))gap=o.a-b;
+   if((!numFirst||o.key==="kcal")&&a>=o.b&&/^[\s:\-]*$/i.test(t.slice(o.b,a)))gap=a-o.b;
+   if(gap!=null&&gap<=5&&gap<winGap){winGap=gap;win=o}}
+  if(win&&v>=ranges[win.key][0]&&v<=ranges[win.key][1]&&
+   (bestGap[win.key]==null||winGap<bestGap[win.key])){
+   bestGap[win.key]=winGap;out[win.key]=v}}
+ if(out.kcal==null){const ns=[...t.matchAll(/\b([0-9]{4})\b/g)].map(m=>+m[1])
+   .filter(n=>n>=1200&&n<=6000);if(ns.length)out.kcal=Math.max(...ns)}
+ return out}
+function viewFood(){const ns=[...db.nutrition].sort((a,b)=>b.date.localeCompare(a.date));
+ const today=ns.find(x=>x.date===todayISO());
+ const now=parse(todayISO());
+ const last7=ns.filter(x=>(now-parse(x.date))/864e5<7&&(now-parse(x.date))>=0);
+ const avgK=avg(last7.map(x=>x.kcal)),avgP=avg(last7.map(x=>x.protein).filter(x=>x>0));
+ let h=`<h2>Food</h2><p class="mut small" style="margin:0">Daily totals vs your bulk
+ targets: <b>~3,100 kcal · 150–170 g protein</b>. Log meals by photo in Cal Plus,
+ then bring the totals here.</p>
+ <div class="stats">
+ <div class="stat"><b>${today?today.kcal:"—"}</b><small>KCAL TODAY</small></div>
+ <div class="stat"><b>${today&&today.protein?today.protein+"g":"—"}</b><small>PROTEIN TODAY</small></div>
+ <div class="stat"><b>${avgK!=null?Math.round(avgK):"—"}</b><small>7-DAY AVG KCAL</small></div></div>
+ ${avgK!=null?`<div class="card"><p class="small" style="margin:0">Last ${last7.length}
+ logged day${last7.length>1?"s":""}: averaging <b>${Math.round(avgK)} kcal</b>${avgP!=null?
+ ` and <b>${Math.round(avgP)} g protein</b>`:""}.
+ ${avgK<2900?"That is under target — add a shake or snack (~200–400 kcal).":
+ avgK>3400?"That is well over target — watch the weekly weight trend before cutting.":
+ "Right around target. Let the weekly weight average make the final call."}</p></div>`:""}
+ <div class="card"><h3>📥 Import from Cal Plus (CSV)</h3>
+ <p class="small mut">In Cal Plus: <b>Settings → Profile → Data Management →
+ Export CSV</b>, save the file, then pick it here. Days are totalled automatically;
+ re-importing replaces those dates, so weekly imports stay clean.</p>
+ <button class="btn grn" id="csvbtn">Import Cal Plus CSV</button>
+ <input type="file" id="csvfile" accept=".csv,text/csv" hidden></div>
+ <div class="card"><h3>📸 From a screenshot</h3>
+ <p class="small mut">Upload a screenshot of your Cal Plus daily summary and the app
+ reads the numbers on your phone (first use downloads the reader, so be online).
+ Check the filled-in numbers before saving — screenshots can misread.</p>
+ <button class="btn sec" id="shotbtn">Upload screenshot</button>
+ <input type="file" id="shotfile" accept="image/*" hidden>
+ <p class="tiny mut" id="shotstatus"></p></div>
+ <div class="card"><h3>✏️ Daily totals</h3>
+ <label class="lab" for="ndate">Date</label>
+ <div class="field"><input id="ndate" type="date" value="${todayISO()}"></div>
+ <label class="lab" for="nkcal">Calories (kcal)</label>
+ <div class="field"><input id="nkcal" inputmode="numeric" type="text" placeholder="e.g. 3120"></div>
+ <label class="lab" for="npro">Protein (g)</label>
+ <div class="field"><input id="npro" inputmode="numeric" type="text" placeholder="e.g. 162"></div>
+ <label class="lab" for="ncarb">Carbs (g, optional)</label>
+ <div class="field"><input id="ncarb" inputmode="numeric" type="text" placeholder="e.g. 420"></div>
+ <label class="lab" for="nfat">Fat (g, optional)</label>
+ <div class="field"><input id="nfat" inputmode="numeric" type="text" placeholder="e.g. 80"></div>
+ <div style="height:12px"></div><button class="btn grn" id="nsave">Save day</button>
+ <p class="tiny mut">One entry per day — saving again on the same date replaces it.</p></div>`;
+ if(ns.length)h+=`<div class="card"><h3>Logged days</h3><table>
+ <tr><th>Date</th><th>Kcal</th><th>Protein</th><th></th></tr>
+ ${ns.map(x=>`<tr><td>${fmt(x.date)}</td><td><b>${x.kcal}</b></td>
+ <td>${x.protein?x.protein+" g":"—"}</td>
+ <td style="text-align:right"><button class="link" data-deln="${x.date}"
+ style="color:#b3261e">Delete</button></td></tr>`).join("")}</table></div>`;
+ $("#app").innerHTML=h;
+ $("#nsave").onclick=()=>{const d=$("#ndate").value,kcal=num($("#nkcal").value);
+  if(!d||!kcal||kcal<200||kcal>10000){alert("Enter a date and calories for the day.");return}
+  mergeNutrition([{date:d,kcal:Math.round(kcal),
+   protein:Math.round(num($("#npro").value)||0),carbs:Math.round(num($("#ncarb").value)||0),
+   fat:Math.round(num($("#nfat").value)||0),source:"manual"}]);
+  render();toast("Food day saved")};
+ document.querySelectorAll("[data-deln]").forEach(b=>b.onclick=()=>{
+  if(confirm("Delete this food day?")){db.nutrition=db.nutrition.filter(x=>x.date!==b.dataset.deln);
+   saveDB();render()}});
+ $("#csvbtn").onclick=()=>$("#csvfile").click();
+ $("#csvfile").onchange=e=>{const f=e.target.files[0];if(!f)return;
+  f.text().then(txt=>{const list=nutritionFromCSV(txt);
+   if(!list.length){alert("No dated calorie rows found in that CSV. If it came from "+
+    "Cal Plus, send the file to Muse and the importer will be tuned to its format.");return}
+   const sample=list.slice(-3).map(x=>x.date+": "+x.kcal+" kcal, "+x.protein+"g protein").join("\n");
+   if(!confirm("Import "+list.length+" day(s)? Latest:\n"+sample+
+    "\n\nExisting entries on those dates will be replaced."))return;
+   mergeNutrition(list);render();toast(list.length+" food day(s) imported")})};
+ $("#shotbtn").onclick=()=>$("#shotfile").click();
+ $("#shotfile").onchange=async e=>{const f=e.target.files[0];if(!f)return;
+  const st=$("#shotstatus");st.textContent="Reading screenshot…";
+  try{
+   if(!window.Tesseract)await new Promise((res,rej)=>{const sc=document.createElement("script");
+    sc.src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+    sc.onload=res;sc.onerror=rej;document.head.appendChild(sc)});
+   const{data}=await Tesseract.recognize(f,"eng",{logger:m=>{
+    if(m.status==="recognizing text")st.textContent=
+     "Reading screenshot… "+Math.round(m.progress*100)+"%"}});
+   const v=ocrNumbers(data.text||"");
+   if(v.kcal==null&&v.protein==null){st.textContent=
+    "Could not find calories/protein in that screenshot — enter the totals below.";return}
+   if(v.kcal!=null)$("#nkcal").value=v.kcal;
+   if(v.protein!=null)$("#npro").value=v.protein;
+   if(v.carbs!=null)$("#ncarb").value=v.carbs;
+   if(v.fat!=null)$("#nfat").value=v.fat;
+   st.textContent="Filled in from the screenshot — check the numbers, fix any "+
+    "misreads, then tap Save day.";
+   $("#nkcal").scrollIntoView({behavior:"smooth",block:"center"});
+  }catch(err){st.textContent="Screenshot reading failed (it needs internet the "+
+   "first time). Enter the totals below instead."}}}
 const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
 const standalone=matchMedia("(display-mode: standalone)").matches||navigator.standalone;
 function viewPlan(){let h=`<h2>Plan &amp; settings</h2>`;
@@ -482,7 +636,7 @@ function viewPlan(){let h=`<h2>Plan &amp; settings</h2>`;
  <input type="file" id="impfile" accept="application/json,.json" hidden>
  <div style="height:9px"></div>
  <button class="btn danger" id="wipe">Clear all data</button>
- <p class="tiny mut">${db.sessions.length} sessions · ${db.weights.length} weigh-ins on this device.</p></div>
+ <p class="tiny mut">${db.sessions.length} sessions · ${db.weights.length} weigh-ins · ${db.nutrition.length} food days on this device.</p></div>
  <p class="tiny mut" style="text-align:center">Bulk Plan Tracker · works offline after first load</p>`;
  $("#app").innerHTML=h;
  const ib=$("#install");if(ib)ib.onclick=async()=>{installPrompt.prompt();
@@ -499,10 +653,11 @@ function viewPlan(){let h=`<h2>Plan &amp; settings</h2>`;
     alert("That does not look like a Bulk Plan backup.");return}
    if(!confirm("Replace the data on this phone with "+d.sessions.length+
     " sessions and "+d.weights.length+" weigh-ins from the backup?"))return;
-   db={sessions:d.sessions,weights:d.weights};saveDB();render();toast("Backup imported")})};
+   db={sessions:d.sessions,weights:d.weights,
+    nutrition:Array.isArray(d.nutrition)?d.nutrition:[]};saveDB();render();toast("Backup imported")})};
  $("#wipe").onclick=()=>{if(confirm("Delete ALL sessions and weigh-ins on this phone?")&&
    confirm("Really? Export a backup first if you might want them back.")){
-   db={sessions:[],weights:[]};draft=null;saveDB();saveDraft();view="today";render();
+   db={sessions:[],weights:[],nutrition:[]};draft=null;saveDB();saveDraft();view="today";render();
    toast("All data cleared")}}}
 $("#tabs").addEventListener("click",e=>{const b=e.target.closest("[data-view]");
  if(b){view=b.dataset.view;render()}});
