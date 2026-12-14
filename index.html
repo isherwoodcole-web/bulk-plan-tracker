@@ -643,6 +643,33 @@ function ocrNumbers(text){const t=text.replace(/,/g,"");
  if(out.kcal==null){const ns=[...t.matchAll(/\b([0-9]{4})\b/g)].map(m=>+m[1])
    .filter(n=>n>=1200&&n<=6000);if(ns.length)out.kcal=Math.max(...ns)}
  return out}
+
+/* ---- Apple Health sync via Shortcuts ----
+   A Shortcut reads today's Health totals and opens this page with
+   ?date=YYYY-MM-DD&kcal=..&protein=..&carbs=..&fat=..&water=..&weight=..&sleep=..
+   The values are saved on-device and the query string is stripped. */
+let syncToast=null;
+function applySyncParams(qs){
+ const q=new URLSearchParams(qs);
+ if(![...q.keys()].length)return false;
+ const date=normDate(q.get("date"))||todayISO();
+ const kcal=cleanNum(q.get("kcal")),protein=cleanNum(q.get("protein"));
+ const carbs=cleanNum(q.get("carbs")),fat=cleanNum(q.get("fat"));
+ const water=cleanNum(q.get("water")),weight=cleanNum(q.get("weight"));
+ const sleep=cleanNum(q.get("sleep"));let did=[];
+ if(kcal!=null&&kcal>0&&kcal<=10000){
+  mergeNutrition([{date,kcal:Math.round(kcal),protein:Math.round(protein||0),
+   carbs:Math.round(carbs||0),fat:Math.round(fat||0),source:"Apple Health"}]);
+  did.push(Math.round(kcal)+" kcal"+(protein?" · "+Math.round(protein)+"g protein":""))}
+ if(water!=null&&water>0&&water<=400){
+  db.daily[date]={...dayRec(date),water:Math.round(water)};did.push(Math.round(water)+" oz water")}
+ if(weight!=null&&weight>=50&&weight<=600){
+  db.weights=db.weights.filter(x=>x.date!==date);
+  db.weights.push({date,lb:Math.round(weight*10)/10});did.push(weight+" lb")}
+ if(sleep!=null&&sleep>0&&sleep<=16){
+  db.daily[date]={...dayRec(date),sleep:Math.round(sleep*10)/10};did.push(sleep+" hrs sleep")}
+ if(did.length){saveDB();syncToast="Synced from Apple Health: "+did.join(" · ")}
+ return did.length>0}
 function viewFood(){const ns=[...db.nutrition].sort((a,b)=>b.date.localeCompare(a.date));
  const today=ns.find(x=>x.date===todayISO());
  const now=parse(todayISO());
@@ -661,6 +688,16 @@ function viewFood(){const ns=[...db.nutrition].sort((a,b)=>b.date.localeCompare(
  ${avgK<2900?"That is under target — add a shake or snack (~200–400 kcal).":
  avgK>3400?"That is well over target — watch the weekly weight trend before cutting.":
  "Right around target. Let the weekly weight average make the final call."}</p></div>`:""}
+ <div class="card"><h3>❤️ Apple Health sync (Shortcut)</h3>
+ <p class="small mut">Cal Plus writes your meals to Apple Health, and an iPhone
+ <b>Shortcut</b> can read today's totals and open this tracker with them in the link —
+ they save automatically. Setup steps are in the Plan tab. If you use the installed
+ home-screen app instead of Safari, use the paste box: end the Shortcut with
+ <b>Copy to Clipboard</b>, then paste here.</p>
+ <div class="field"><input id="syncpaste" type="text"
+  placeholder="Paste sync link here"></div>
+ <div style="height:9px"></div>
+ <button class="btn sec" id="syncbtn">Import pasted sync</button></div>
  <div class="card"><h3>📥 Import from Cal Plus (CSV)</h3>
  <p class="small mut">In Cal Plus: <b>Settings → Profile → Data Management →
  Export CSV</b>, save the file, then pick it here. Days are totalled automatically;
@@ -703,6 +740,11 @@ function viewFood(){const ns=[...db.nutrition].sort((a,b)=>b.date.localeCompare(
  document.querySelectorAll("[data-deln]").forEach(b=>b.onclick=()=>{
   if(confirm("Delete this food day?")){db.nutrition=db.nutrition.filter(x=>x.date!==b.dataset.deln);
    saveDB();render()}});
+ $("#syncbtn").onclick=()=>{const v=$("#syncpaste").value.trim();
+  const qs=v.includes("?")?v.slice(v.indexOf("?")+1):v;
+  if(applySyncParams(qs)){view="home";render();toast(syncToast||"Synced")}
+  else alert("No sync values found in that text. It should look like a link "+
+   "ending in ?kcal=3100&protein=160&carbs=420&fat=80")};
  $("#csvbtn").onclick=()=>$("#csvfile").click();
  $("#csvfile").onchange=e=>{const f=e.target.files[0];if(!f)return;
   f.text().then(txt=>{const list=nutritionFromCSV(txt);
@@ -775,6 +817,27 @@ function viewPlan(){let h=`<h2>Plan &amp; settings</h2>`;
  Never bench a barbell outside a rack alone.</li>
  <li>Do not train to failure on pressing. Stop 1–2 reps short.</li>
  <li>Photos front, side and back every 2 weeks in the same light.</li></ul></div>`;
+ h+=`<div class="card"><h3>❤️ Apple Health → tracker sync</h3>
+ <p class="small mut">One-time setup in the iPhone <b>Shortcuts</b> app (free, built in):</p>
+ <ol class="small">
+ <li>Make sure Cal Plus is writing to Apple Health (its Connected Apps settings —
+ opt in to sharing nutrition back), and log a meal so Health has data.</li>
+ <li>Shortcuts → <b>+</b> → name it <b>Sync Bulk Food</b>.</li>
+ <li>Add <b>Find Health Samples</b>: Type is <b>Dietary Calories</b>, Start Date
+ <b>is Today</b>, Group By <b>Day</b>. Then <b>Format Number</b> (0 decimal places).</li>
+ <li>Repeat for <b>Protein</b>, <b>Carbohydrates</b>, and <b>Total Fat</b>.</li>
+ <li>Add <b>Text</b>:
+ <span style="word-break:break-all">https://isherwoodcole-web.github.io/bulk-plan-tracker/?kcal=[calories]&amp;protein=[protein]&amp;carbs=[carbs]&amp;fat=[fat]</span>
+ — insert each formatted number where the brackets are.</li>
+ <li>Add <b>Open URLs</b> using that Text. Run it once and allow Health access.</li>
+ <li>Optional automation: Shortcuts → Automation → <b>+</b> → Time of Day
+ (e.g. 10:00 PM, Daily) → Run Immediately → Sync Bulk Food. It briefly opens
+ Safari each night and the totals land here.</li></ol>
+ <p class="small mut"><b>Important:</b> the link opens in Safari, and iOS keeps a
+ home-screen web app's data separate from Safari's. So either use the tracker in
+ Safari (add the Shortcut to your Home Screen as your icon), or end the Shortcut
+ with <b>Copy to Clipboard</b> instead of Open URLs and paste into the Food tab's
+ sync box in the installed app.</p></div>`;
  h+=`<div class="card"><h3>💾 Your data</h3>
  <p class="small mut">Everything is stored only on this phone (browser localStorage) —
  no account, no server. <b>It is separate from the Muse tracker’s data</b>; the two do
@@ -823,7 +886,10 @@ if("serviceWorker" in navigator&&location.protocol.startsWith("http")){
       confirm("A new version of the tracker is ready. Reload now? Your logged data stays.")){
       w.postMessage("SKIP_WAITING");location.reload()}})});
   }).catch(()=>{})})}
+if(location.search&&applySyncParams(location.search.slice(1))){
+ history.replaceState(null,"",location.pathname)}
 render();
+if(syncToast)toast(syncToast);
 </script>
 </body>
 </html>
