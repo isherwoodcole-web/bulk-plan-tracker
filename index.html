@@ -76,12 +76,28 @@ border:1.5px solid var(--line);border-radius:12px;background:#fff;font-weight:65
 .sticky{position:sticky;bottom:calc(74px + var(--safe-b));z-index:5;margin-top:16px;
 background:rgba(244,241,232,.94);padding:8px 0 4px;backdrop-filter:blur(6px)}
 nav{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--deep);
-padding:6px 6px calc(6px + var(--safe-b));display:grid;grid-template-columns:repeat(6,1fr);gap:2px}
+padding:6px 6px calc(6px + var(--safe-b));display:grid;grid-template-columns:repeat(7,1fr);gap:2px}
 nav button{min-height:60px;border:0;background:none;color:#aebfb2;border-radius:13px;
-font-size:11px;font-weight:800;padding:4px 0}
-nav button span{display:block;font-size:21px;line-height:1.15}
+font-size:10.5px;font-weight:800;padding:4px 0}
+nav button span{display:block;font-size:19px;line-height:1.15}
 nav button.on{background:#263a30;color:#fff}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.bar{height:12px;border-radius:999px;background:#ece8db;overflow:hidden;margin:8px 0}
+.bar i{display:block;height:100%;background:var(--grn);border-radius:999px}
+.bar.acc i{background:var(--acc)} .bar.blue i{background:#2f6fb2}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.qbtn{min-height:56px;border:1.5px solid var(--line);border-radius:14px;background:#fff;
+font-weight:800;font-size:15px;color:var(--ink)}
+.qbtn.on{background:var(--grn);border-color:var(--grn);color:#fff}
+.checkrow{display:flex;align-items:center;gap:12px;width:100%;min-height:60px;
+border:1.5px solid var(--line);border-radius:14px;background:#fff;padding:10px 14px;
+font-weight:800;font-size:16px;text-align:left;color:var(--ink)}
+.checkrow .box{flex:0 0 auto;width:34px;height:34px;border-radius:10px;
+border:2px solid var(--line);display:grid;place-items:center;font-size:20px;color:#fff}
+.checkrow.on{border-color:var(--grn);background:var(--soft)}
+.checkrow.on .box{background:var(--grn);border-color:var(--grn)}
+.up{color:var(--grn);font-weight:900}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 8px;text-align:center}
 .stat b{display:block;font-size:22px;line-height:1.1}
 .stat small{color:var(--mut);font-size:11.5px;font-weight:700}
@@ -178,11 +194,12 @@ const PLAN_START="2026-12-14",PLAN_END="2027-05-01";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function load(k,f){try{const v=JSON.parse(localStorage.getItem(k));return v??f}catch(e){return f}}
-let db=load("bulkPlanPWA.v1",{sessions:[],weights:[],nutrition:[]});
+let db=load("bulkPlanPWA.v1",{sessions:[],weights:[],nutrition:[],daily:{}});
 if(!Array.isArray(db.sessions))db.sessions=[]; if(!Array.isArray(db.weights))db.weights=[];
 if(!Array.isArray(db.nutrition))db.nutrition=[];
+if(!db.daily||typeof db.daily!=="object"||Array.isArray(db.daily))db.daily={};
 let draft=load("bulkPlanPWA.draft",null);
-let view="today",installPrompt=null;
+let view="home",installPrompt=null;
 const saveDB=()=>localStorage.setItem("bulkPlanPWA.v1",JSON.stringify(db));
 const saveDraft=()=>draft?localStorage.setItem("bulkPlanPWA.draft",JSON.stringify(draft))
  :localStorage.removeItem("bulkPlanPWA.draft");
@@ -207,12 +224,12 @@ function toppedOut(sets,top){const done=sets.filter(s=>s.d||s.r!=="");
 function lastFor(name){const ss=[...db.sessions].sort((a,b)=>b.date.localeCompare(a.date)||b.ts-a.ts);
  for(const s of ss){const e=s.ex.find(x=>x.name===name);if(e&&e.sets.length)return{s,e}}return null}
 function setsText(sets){return sets.map(s=>(s.w?s.w+" lb × ":"")+s.r).join("  ·  ")}
-function renderTabs(){const tabs=[["today","🏋️","Today"],["history","📅","History"],
+function renderTabs(){const tabs=[["home","🏠","Home"],["today","🏋️","Lift"],["history","📅","History"],
  ["progress","📈","Lifts"],["weight","⚖️","Weight"],["food","🍽️","Food"],["plan","📋","Plan"]];
  $("#tabs").innerHTML=tabs.map(t=>`<button data-view="${t[0]}" class="${view===t[0]?"on":""}"
  aria-current="${view===t[0]}"><span>${t[1]}</span>${t[2]}</button>`).join("")}
 function render(){renderTabs();
- ({today:viewToday,history:viewHistory,progress:viewProgress,
+ ({home:viewHome,today:viewToday,history:viewHistory,progress:viewProgress,
    weight:viewWeight,food:viewFood,plan:viewPlan})[view]();
  window.scrollTo(0,0)}
 function viewToday(){ensureDraft();const t=tpl(draft.id),sug=suggested();
@@ -433,6 +450,138 @@ function viewWeight(){const ws=[...db.weights].sort((a,b)=>b.date.localeCompare(
   if(confirm("Delete this weigh-in?")){db.weights=db.weights.filter(x=>x.date!==b.dataset.delw);
    saveDB();render()}})}
 
+
+/* ---- Dashboard ---- */
+function dayRec(date){return db.daily[date]||{water:0,creatine:false,sleep:null}}
+function setDay(patch){const d=todayISO();db.daily[d]={...dayRec(d),...patch};saveDB()}
+function bar(pct,cls){return `<div class="bar ${cls||""}"><i style="width:${Math.max(0,Math.min(100,pct))}%"></i></div>`}
+function liftGains(){const lifts={};
+ [...db.sessions].sort((a,b)=>a.date.localeCompare(b.date)||a.ts-b.ts)
+ .forEach(s=>s.ex.forEach(e=>{const ws=e.sets.map(x=>num(x.w)).filter(v=>v>0);
+  if(ws.length)(lifts[e.name]=lifts[e.name]||[]).push(Math.max(...ws))}));
+ return Object.entries(lifts).filter(([,a])=>a.length>1)
+  .map(([name,a])=>({name,first:a[0],best:Math.max(...a),gain:Math.max(...a)-a[0]}))
+  .filter(x=>x.gain>0).sort((a,b)=>b.gain-a.gain)}
+function viewHome(){const today=todayISO(),rec=dayRec(today);
+ const lifted=db.sessions.filter(s=>s.date===today);
+ const sug=tpl(suggested());
+ const food=db.nutrition.find(x=>x.date===today);
+ const now=parse(today);
+ const last7=db.nutrition.filter(x=>{const d=(now-parse(x.date))/864e5;return d>=0&&d<7});
+ const avgK=avg(last7.map(x=>x.kcal));
+ const ws=[...db.weights].sort((a,b)=>b.date.localeCompare(a.date));
+ const latestW=ws[0],firstW=ws[ws.length-1];
+ const w7=avg(db.weights.filter(x=>{const d=(now-parse(x.date))/864e5;return d>=0&&d<7}).map(x=>x.lb));
+ const sleep7=avg(Object.entries(db.daily)
+  .filter(([d,r])=>{const dd=(now-parse(d))/864e5;return dd>=0&&dd<7&&r.sleep})
+  .map(([,r])=>r.sleep));
+ const gains=liftGains();
+ const cur=Math.max(0,Math.min(19,weekIndex(today)));
+ const thisWeek=db.sessions.filter(s=>weekIndex(s.date)===cur).length;
+ const weekNo=Math.max(1,Math.min(20,cur+1));
+ let h=`<h2>Dashboard</h2><p class="mut small" style="margin:0">${fmt(today)} ·
+ Week ${weekNo} of 20 · ${thisWeek} session${thisWeek===1?"":"s"} this week</p>`;
+ /* Lift status */
+ if(lifted.length){const sets=lifted.reduce((n,s)=>n+s.ex.reduce((m,e)=>m+e.sets.length,0),0);
+  h+=`<div class="card"><h3>✅ Lifted today</h3>
+  <p class="small" style="margin:4px 0">${lifted.map(s=>esc(s.title)).join("<br>")}
+  <br><span class="mut">${sets} sets logged. Nice work.</span></p>
+  <div class="grid2"><button class="qbtn" data-go="history">View workout</button>
+  <button class="qbtn" data-go="today">Log another</button></div></div>`}
+ else h+=`<div class="card"><h3>🏋️ Not lifted yet today</h3>
+  <p class="small mut" style="margin:4px 0">Suggested: <b>${esc(sug.day)} — ${esc(sug.name)}</b>
+  (${esc(sug.meta)})</p>
+  <button class="btn grn" data-go="today">Start lift →</button></div>`;
+ /* Eating */
+ h+=`<div class="card"><h3>🍽️ Eating today</h3>`;
+ if(food){h+=`<p class="small" style="margin:4px 0"><b>${food.kcal} kcal</b> of ~3,100 ·
+  <b>${food.protein||0} g protein</b> of 150–170 g</p>
+  ${bar(food.kcal/3100*100)}${bar((food.protein||0)/160*100,"acc")}
+  <p class="tiny mut">${food.kcal<3100?(3100-food.kcal)+" kcal to go":"Calorie target hit 🎉"}${
+   avgK!=null?" · 7-day avg "+Math.round(avgK)+" kcal":""}</p>`}
+ else h+=`<p class="small mut" style="margin:4px 0">Nothing logged yet today.
+  Photo-log meals in Cal Plus, then import or quick-add the totals.</p>`;
+ h+=`<div class="grid2">
+  <div class="field"><input id="hkcal" inputmode="numeric" type="text"
+   placeholder="kcal" value="${food?food.kcal:""}"></div>
+  <div class="field"><input id="hpro" inputmode="numeric" type="text"
+   placeholder="protein g" value="${food&&food.protein?food.protein:""}"></div></div>
+  <div style="height:9px"></div>
+  <div class="grid2"><button class="qbtn" id="hfoodsave">Save food</button>
+  <button class="qbtn" data-go="food">Food tab / import</button></div></div>`;
+ /* Water + creatine */
+ h+=`<div class="card"><h3>💧 Water — ${rec.water||0} oz</h3>
+ ${bar((rec.water||0)/110*100,"blue")}
+ <p class="tiny mut">Goal ~100–120 oz/day${(rec.water||0)>=100?" — hit 🎉":""}</p>
+ <div class="grid3">
+ <button class="qbtn" data-water="8">+8 oz</button>
+ <button class="qbtn" data-water="16">+16 oz</button>
+ <button class="qbtn" data-water="32">+32 oz</button></div>
+ <div style="height:9px"></div>
+ <button class="checkrow ${rec.creatine?"on":""}" id="creatine" aria-pressed="${!!rec.creatine}">
+ <span class="box">${rec.creatine?"✓":""}</span>
+ <span>Creatine ${rec.creatine?"taken ✓":"— tap when taken"}<br>
+ <small class="mut" style="font-weight:600">3–5 g daily</small></span></button></div>`;
+ /* Sleep + weigh */
+ h+=`<div class="card"><h3>😴 Sleep &amp; ⚖️ weigh-in</h3>
+ <p class="small mut" style="margin:4px 0">${rec.sleep?`Last night: <b>${rec.sleep} hrs</b>`:
+ "Sleep not logged yet"}${sleep7!=null?` · 7-day avg ${Math.round(sleep7*10)/10} hrs`:""}
+ · goal 7.5–9 hrs</p>
+ <div class="grid2">
+ <div class="field"><input id="hsleep" inputmode="decimal" type="text"
+  placeholder="sleep hrs" value="${rec.sleep||""}"></div>
+ <button class="qbtn" id="hsleepsave">Save sleep</button></div>
+ <div style="height:9px"></div>
+ <p class="small mut" style="margin:4px 0">${latestW?
+  `Latest: <b>${latestW.lb} lb</b> (${fmt(latestW.date)})`:"No weigh-ins yet"}${
+  w7!=null?` · 7-day avg ${Math.round(w7*10)/10} lb`:""}</p>
+ <div class="grid2">
+ <div class="field"><input id="hweight" inputmode="decimal" type="text"
+  placeholder="weight lb"></div>
+ <button class="qbtn" id="hweightsave">Save weigh-in</button></div></div>`;
+ /* Progress highlights */
+ h+=`<div class="card"><h3>📈 Progress highlights</h3>`;
+ if(latestW&&firstW&&latestW.date!==firstW.date){
+  const d=Math.round((latestW.lb-firstW.lb)*10)/10;
+  h+=`<p class="small" style="margin:4px 0">⚖️ Body weight: <b>${firstW.lb} → ${latestW.lb} lb</b>
+  <span class="up">(${d>0?"+":""}${d} lb)</span> · target 185–189 by May 1</p>`}
+ else if(latestW)h+=`<p class="small" style="margin:4px 0">⚖️ Body weight:
+  <b>${latestW.lb} lb</b> · target 185–189 by May 1</p>`;
+ else h+=`<p class="small mut" style="margin:4px 0">⚖️ Log a weigh-in to start the trend.</p>`;
+ if(gains.length)h+=gains.slice(0,3).map(g=>`<p class="small" style="margin:4px 0">
+  🏋️ ${esc(g.name)}: ${g.first} → <b>${g.best} lb</b>
+  <span class="up">(+${Math.round(g.gain*10)/10} lb)</span></p>`).join("");
+ else h+=`<p class="small mut" style="margin:4px 0">🏋️ Lift gains show here once a
+  lift has been logged more than once.</p>`;
+ h+=`<p class="small" style="margin:4px 0">📅 <b>${db.sessions.length}</b> total sessions ·
+ <b>${db.nutrition.length}</b> food days logged</p></div>`;
+ /* Quick nav */
+ h+=`<div class="card"><h3>Quick access</h3><div class="grid3">
+ ${[["today","🏋️ Lift"],["food","🍽️ Food"],["weight","⚖️ Weight"],
+    ["progress","📈 Lifts"],["history","📅 History"],["plan","📋 Plan"]]
+  .map(x=>`<button class="qbtn" data-go="${x[0]}">${x[1]}</button>`).join("")}
+ </div></div>`;
+ $("#app").innerHTML=h;
+ document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>{
+  view=b.dataset.go;render()});
+ document.querySelectorAll("[data-water]").forEach(b=>b.onclick=()=>{
+  setDay({water:(dayRec(todayISO()).water||0)+ +b.dataset.water});render()});
+ $("#creatine").onclick=()=>{setDay({creatine:!dayRec(todayISO()).creatine});render();
+  if(dayRec(todayISO()).creatine)toast("Creatine ✓")};
+ $("#hfoodsave").onclick=()=>{const kcal=num($("#hkcal").value);
+  if(!kcal||kcal<200||kcal>10000){alert("Enter today's calories so far.");return}
+  const prev=db.nutrition.find(x=>x.date===todayISO())||{};
+  mergeNutrition([{date:todayISO(),kcal:Math.round(kcal),
+   protein:Math.round(num($("#hpro").value)||prev.protein||0),
+   carbs:prev.carbs||0,fat:prev.fat||0,source:"dashboard"}]);
+  render();toast("Food saved")};
+ $("#hsleepsave").onclick=()=>{const v=num($("#hsleep").value);
+  if(!v||v<1||v>16){alert("Enter sleep hours, e.g. 7.5");return}
+  setDay({sleep:Math.round(v*10)/10});render();toast("Sleep saved")};
+ $("#hweightsave").onclick=()=>{const lb=num($("#hweight").value);
+  if(!lb||lb<50||lb>600){alert("Enter a weight in pounds.");return}
+  db.weights=db.weights.filter(x=>x.date!==todayISO());
+  db.weights.push({date:todayISO(),lb});saveDB();render();toast("Weigh-in saved")}}
 /* ---- Nutrition: daily totals from Cal Plus CSV, screenshot OCR, or manual ---- */
 function parseCSV(text){const rows=[];let row=[],cell="",q=false;
  for(let i=0;i<text.length;i++){const c=text[i];
@@ -654,10 +803,11 @@ function viewPlan(){let h=`<h2>Plan &amp; settings</h2>`;
    if(!confirm("Replace the data on this phone with "+d.sessions.length+
     " sessions and "+d.weights.length+" weigh-ins from the backup?"))return;
    db={sessions:d.sessions,weights:d.weights,
-    nutrition:Array.isArray(d.nutrition)?d.nutrition:[]};saveDB();render();toast("Backup imported")})};
+    nutrition:Array.isArray(d.nutrition)?d.nutrition:[],
+    daily:(d.daily&&typeof d.daily==="object")?d.daily:{}};saveDB();render();toast("Backup imported")})};
  $("#wipe").onclick=()=>{if(confirm("Delete ALL sessions and weigh-ins on this phone?")&&
    confirm("Really? Export a backup first if you might want them back.")){
-   db={sessions:[],weights:[],nutrition:[]};draft=null;saveDB();saveDraft();view="today";render();
+   db={sessions:[],weights:[],nutrition:[],daily:{}};draft=null;saveDB();saveDraft();view="home";render();
    toast("All data cleared")}}}
 $("#tabs").addEventListener("click",e=>{const b=e.target.closest("[data-view]");
  if(b){view=b.dataset.view;render()}});
